@@ -1,5 +1,4 @@
-__copyright__ = "Copyright (c) 2026 Alex Laird"
-__license__ = "MIT"
+# SPDX-License-Identifier: MIT
 
 from amazonorders_mcp.server import main
 
