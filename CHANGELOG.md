@@ -6,6 +6,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.1...HEAD)
 
+### Fixed
+
+- The Docker `login` image builds and runs.
+
+### Security
+
+- With `--public-url`, unapproved clients can no longer grow the server's memory or push out approved ones.
+
 ## [3.0.1](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.0...3.0.1) - 2026-11-24
 
 ### Fixed

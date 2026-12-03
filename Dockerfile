@@ -47,16 +47,19 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 
 COPY requirements-login.txt ./
 
-# Chromium runs headless itself, so Playwright's separate headless shell is left out, amazon-orders launches Chromium
-# by its path, and the forms that clear JavaScript challenges are registered.
-RUN pip install --no-cache-dir -r requirements-login.txt \
+# Playwright's bundled Node.js needs libatomic1 before `--with-deps` can install anything. Chromium runs headless
+# itself, so Playwright's separate headless shell is left out, amazon-orders launches Chromium by its path, and the
+# forms that clear JavaScript challenges are registered.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && pip install --no-cache-dir -r requirements-login.txt \
     && python -m playwright install --with-deps --no-shell chromium \
     && rm -rf /var/lib/apt/lists/* \
     && ln -s /opt/playwright/chromium-*/chrome-linux*/chrome /usr/local/bin/chromium \
     && chromium --version
 
 ENV AMAZON_BROWSER_EXECUTABLE_PATH=/usr/local/bin/chromium \
-    AMAZON_AUTH_FORMS_CLASSES="[amazonorders.contrib.browser.playwright.PlaywrightAcicForm, amazonorders.contrib.browser.playwright.PlaywrightJSAuthForm]"
+    AMAZON_AUTH_FORMS_CLASSES="[amazonauth.contrib.browser.playwright.PlaywrightAcicForm, amazonauth.contrib.browser.playwright.PlaywrightJSAuthForm]"
 
 USER 1000:1000
 

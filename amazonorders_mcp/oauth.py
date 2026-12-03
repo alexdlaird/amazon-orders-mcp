@@ -56,11 +56,17 @@ AUTHORIZATION_SECONDS = 10 * 60
 #: How many dynamically registered clients are kept, since some clients register again every time they connect.
 MAX_REGISTERED_CLIENTS = 100
 
+#: How many clients waiting to be approved are kept, the oldest dropped first.
+MAX_PENDING_AUTHORIZATIONS = 20
+
 #: How many wrong secrets a client waiting to be approved allows before it's refused.
 MAX_APPROVAL_ATTEMPTS = 5
 
 #: How many seconds a client's fetched metadata document is reused.
 CLIENT_METADATA_SECONDS = 60 * 60
+
+#: How many clients' fetched metadata documents are kept, the oldest dropped first.
+MAX_CLIENT_METADATA_DOCUMENTS = 20
 
 #: The most bytes of a client's metadata document that are read.
 MAX_CLIENT_METADATA_BYTES = 64 * 1024
@@ -157,8 +163,12 @@ class OwnerOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Ref
     async def register_client(self,
                               client_info: OAuthClientInformationFull) -> None:
         with self._lock:
-            self._clients[str(client_info.client_id)] = client_info
-            for client_id in list(self._clients)[:-MAX_REGISTERED_CLIENTS]:
+            registered_client_id = str(client_info.client_id)
+            self._clients[registered_client_id] = client_info
+            kept_client_ids = {token.client_id for token in self._refresh_tokens.values()
+                               if not _expired(token.expires_at)} | {registered_client_id}
+            unconnected_client_ids = [client_id for client_id in self._clients if client_id not in kept_client_ids]
+            for client_id in unconnected_client_ids[:max(0, len(self._clients) - MAX_REGISTERED_CLIENTS)]:
                 del self._clients[client_id]
             self._save_state()
 
@@ -168,6 +178,7 @@ class OwnerOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Ref
         request_id = secrets.token_urlsafe(24)
         with self._lock:
             self._pending[request_id] = (time.time() + AUTHORIZATION_SECONDS, client, params, [0])
+            _prune(self._pending, MAX_PENDING_AUTHORIZATIONS)
 
         return f"{self.public_url}{CONSENT_PATH}?request={request_id}"
 
@@ -321,6 +332,7 @@ class OwnerOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Ref
                                             response_types=["code"])
         with self._lock:
             self._client_metadata[client_id] = (time.time() + CLIENT_METADATA_SECONDS, client)
+            _prune(self._client_metadata, MAX_CLIENT_METADATA_DOCUMENTS)
 
         return client
 
@@ -393,6 +405,18 @@ def _token_hash(token: str) -> str:
 
 def _expired(expires_at: Optional[int]) -> bool:
     return expires_at is not None and expires_at < time.time()
+
+
+def _prune(entries: Dict[str, Tuple[Any, ...]],
+           max_entries: int) -> None:
+    """
+    Drop the expired entries, each a tuple that starts with its expiry, then the oldest past ``max_entries``.
+    """
+    now = time.time()
+    for key in [key for key, entry in entries.items() if entry[0] < now]:
+        del entries[key]
+    for key in list(entries)[:-max_entries]:
+        del entries[key]
 
 
 def _is_client_metadata_url(client_id: str) -> bool:
