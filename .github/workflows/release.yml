@@ -126,10 +126,10 @@ jobs:
         run: make install
 
       - name: Build MCPB bundle
-        run: make mcpb PYTHON_BIN=venv/bin/python
+        run: make mcpb PYTHON_BIN=.venv/bin/python
 
       - name: Build MCP Registry server.json
-        run: make server-json PYTHON_BIN=venv/bin/python
+        run: make server-json PYTHON_BIN=.venv/bin/python
 
       - name: Upload release files
         uses: actions/upload-artifact@v7
