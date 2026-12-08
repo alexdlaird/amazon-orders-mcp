@@ -86,6 +86,35 @@ class PrimePaymentList(ToolOutput):
     tool = "get_prime_payments"
 
 
+class InvoiceDocument(BaseModel):
+    """
+    The ``download_invoice`` tool's structured result, published with an output schema built from the generated one
+    for ``get_invoices``, so it follows it when ``amazon-orders`` changes. The document itself is in the result's
+    content, as an embedded resource, so its expiring ``link`` isn't repeated here.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls,
+                                     core_schema: CoreSchema,
+                                     handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        invoice = copy.deepcopy(SCHEMA["tools"]["get_invoices"]["output_schema"]["properties"]["items"]["items"])
+        invoice["properties"].pop("link", None)
+        invoice["properties"].update({
+            "index": {"type": "integer",
+                      "description": "The document's position in the Order's invoice list, as `get_invoices` "
+                                     "lists them."},
+            "mime_type": {"type": "string",
+                          "description": "The document's MIME type, `text/html` or `application/pdf`."},
+            "size": {"type": "integer", "description": "The document's size, in bytes."},
+        })
+        invoice["description"] = ("The invoice document downloaded, which is in the result's content as an "
+                                  "embedded resource.")
+
+        return invoice
+
+
 class ChargeMatches(BaseModel):
     """
     The ``find_charge`` tool's result, published with an output schema built from the generated one for
