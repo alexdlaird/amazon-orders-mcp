@@ -3,7 +3,7 @@
 .claude
 .idea
 .vscode
-venv
+.venv
 build
 dist
 *.egg-info

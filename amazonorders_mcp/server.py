@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: MIT
 
 import argparse
+import base64
 import hmac
 import json
 import logging
 import os
 from datetime import date, timedelta
 from functools import partial
-from typing import Annotated, Any, Callable, Dict, List, Optional, Protocol, TypeVar, Union, cast
+from typing import Annotated, Any, Callable, Dict, List, Optional, Protocol, Tuple, TypeVar, Union, cast
+from urllib.parse import quote
 
 import anyio
 import uvicorn
@@ -28,7 +30,15 @@ from amazonorders.session import AmazonSession
 from amazonorders.transactions import AmazonTransactions
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import Icon, Tool, ToolAnnotations
+from mcp.types import (
+    BlobResourceContents,
+    CallToolResult,
+    EmbeddedResource,
+    Icon,
+    TextContent,
+    Tool,
+    ToolAnnotations,
+)
 from pydantic import BaseModel, Field
 from starlette.datastructures import Headers
 from starlette.requests import Request
@@ -46,6 +56,7 @@ from amazonorders_mcp.oauth import (
 from amazonorders_mcp.schema import (
     ChargeMatches,
     GiftCardsPage,
+    InvoiceDocument,
     InvoiceList,
     OrderDetails,
     OrderSearchPage,
@@ -70,7 +81,7 @@ INSTRUCTIONS = (
     "Reads the user's Amazon order history, invoices, package tracking, transactions, Gift Card balance and "
     "activity, and Prime membership payments. The links from `get_invoices` change on every call and may only "
     "open in a browser signed in to the user's Amazon account, so give them to the user right away rather than "
-    "keeping them. "
+    "keeping them. To get a document itself, like an invoice PDF to save, use `download_invoice`. "
     "To find an order by what was bought, its number, or who it went to, use `search_orders` rather than paging "
     "through `get_orders`. "
     "For an account in an Amazon Household, `get_orders` returns the whole household's orders by default, and its "
@@ -131,6 +142,9 @@ CHARGE_WINDOW_DAYS = 3
 #: tool's result.
 INVOICE_LINKS_NOTE = ("These links change on every call and may only open in a browser signed in to the user's "
                       "Amazon account, so give them to the user now rather than keeping them.")
+
+#: The MIME type of each invoice document format.
+INVOICE_MIME_TYPES = {"html": "text/html", "pdf": "application/pdf"}
 
 #: The annotations every tool has, since none of them change anything on Amazon.
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=True)
@@ -517,6 +531,39 @@ def create_server(saved_session: Optional[SavedSession] = None,
         if invoices:
             result["note"] = INVOICE_LINKS_NOTE
         return InvoiceList.model_validate(result)
+
+    @server.tool(annotations=READ_ONLY,
+                 description="Download an invoice document of a given Amazon Order ID, from its invoice list as "
+                             "`get_invoices` lists it: by default the Printable Order Summary (an HTML page), or the "
+                             "one at `index`, like an invoice or credit note PDF. Returns the document as an "
+                             "embedded resource, for a client to save or show, with what it is.")
+    async def download_invoice(
+            order_id: Annotated[str, parameter_field("get_invoices", "order_id")],
+            index: Annotated[int, Field(
+                ge=0, description="The document's position in the Order's invoice list, from 0, as `get_invoices` "
+                                  "lists them. By default, the first, the Printable Order Summary.")] = 0,
+            site: Annotated[Optional[str], SITE] = None,
+            account: Annotated[Optional[str], ACCOUNT] = None
+    ) -> Annotated[CallToolResult, InvoiceDocument]:
+        def download(amazon_session: AmazonSession) -> Tuple[Invoice, bytes]:
+            amazon_orders = AmazonOrders(amazon_session)
+            invoices = amazon_orders.get_invoices(order_id)
+            if index >= len(invoices):
+                raise ToolError(f"Order {order_id} has no invoice document at `index` {index}.")
+
+            invoice = invoices[index]
+            return invoice, amazon_orders.download_invoice(invoice)
+
+        invoice, content = await run(download, site, account)
+
+        mime_type = INVOICE_MIME_TYPES.get(invoice.format or "", "application/octet-stream")
+        document = invoice.to_dict(exclude_none=True)
+        resource = BlobResourceContents(uri=f"amazon-orders://orders/{quote(order_id, safe='')}/invoices/{index}",
+                                        mime_type=mime_type, blob=base64.b64encode(content).decode("ascii"))
+
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(document)),
+                                       EmbeddedResource(type="resource", resource=resource)],
+                              structured_content=document)
 
     @server.tool(annotations=READ_ONLY,
                  description=tool_description("get_transactions"))

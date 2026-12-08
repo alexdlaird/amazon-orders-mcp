@@ -86,6 +86,21 @@ class PrimePaymentList(ToolOutput):
     tool = "get_prime_payments"
 
 
+class InvoiceDocument(BaseModel):
+    """
+    The ``download_invoice`` tool's structured result, the Invoice as ``get_invoices`` returns it, published with an
+    output schema copied from the generated one for ``get_invoices``, so it follows it when ``amazon-orders`` changes.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls,
+                                     core_schema: CoreSchema,
+                                     handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        return copy.deepcopy(SCHEMA["tools"]["get_invoices"]["output_schema"]["properties"]["items"]["items"])
+
+
 class ChargeMatches(BaseModel):
     """
     The ``find_charge`` tool's result, published with an output schema built from the generated one for

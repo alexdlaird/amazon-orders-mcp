@@ -4,7 +4,13 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.2...HEAD)
+## [Unreleased](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.3...HEAD)
+
+## [3.0.3](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.2...3.0.3) - 2026-12-08
+
+### Added
+
+- A `download_invoice` tool, for an invoice document itself, e.g. a seller's VAT invoice PDF, returned as an embedded resource.
 
 ## [3.0.2](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.1...3.0.2) - 2026-12-03
 

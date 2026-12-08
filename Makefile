@@ -2,7 +2,7 @@
 
 SHELL := /usr/bin/env bash
 PYTHON_BIN ?= python
-PROJECT_VENV ?= venv
+PROJECT_VENV ?= .venv
 MCPB_VERSION ?= 2.1.2
 
 all: local check test

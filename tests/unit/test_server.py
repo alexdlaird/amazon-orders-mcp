@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 
+import base64
 import inspect
 import json
 import os
@@ -74,7 +75,7 @@ class TestServer(UnitTestCase):
 
         # THEN
         self.assertEqual({"check_session", "sign_in", "get_config", "update_config", "get_orders", "get_order",
-                          "search_orders", "get_tracking", "get_invoices", "get_transactions",
+                          "search_orders", "get_tracking", "get_invoices", "download_invoice", "get_transactions",
                           "find_charge", "get_gift_cards", "get_prime_payments"},
                          {tool.name for tool in tools})
         for tool in tools:
@@ -466,6 +467,97 @@ class TestServer(UnitTestCase):
 
         # THEN
         self.assertEqual({"items": []}, result.structured_content)
+
+    @patch("amazonorders_mcp.server.AmazonOrders")
+    async def test_download_invoice_returns_the_document(self, mock_amazon_orders):
+        # GIVEN
+        self.given_saved_session()
+        invoices = self.given_invoices()
+        mock_amazon_orders.return_value.get_invoices.return_value = invoices
+        mock_amazon_orders.return_value.download_invoice.return_value = b"%PDF-1.7 an invoice"
+
+        # WHEN
+        result = await self.call_tool("download_invoice", {"order_id": "302-0000000-0000001", "index": 1})
+
+        # THEN
+        self.assertFalse(result.is_error)
+        mock_amazon_orders.return_value.get_invoices.assert_called_once_with("302-0000000-0000001")
+        mock_amazon_orders.return_value.download_invoice.assert_called_once_with(invoices[1])
+        self.assertEqual({"order_number": "302-0000000-0000001", "format": "pdf", "name": "Invoice 1",
+                          "link": "https://www.amazon.de/invoice.pdf", "is_credit_note": False},
+                         result.structured_content)
+        self.assertEqual(result.structured_content, json.loads(result.content[0].text))
+        resource = result.content[-1].resource
+        self.assertEqual("application/pdf", resource.mime_type)
+        self.assertEqual(b"%PDF-1.7 an invoice", base64.b64decode(resource.blob))
+        self.assertEqual("amazon-orders://orders/302-0000000-0000001/invoices/1", str(resource.uri))
+
+    @patch("amazonorders_mcp.server.AmazonOrders")
+    async def test_download_invoice_defaults_to_the_printable_order_summary(self, mock_amazon_orders):
+        # GIVEN
+        self.given_saved_session()
+        invoices = self.given_invoices()
+        mock_amazon_orders.return_value.get_invoices.return_value = invoices
+        mock_amazon_orders.return_value.download_invoice.return_value = b"<html>summary</html>"
+
+        # WHEN
+        result = await self.call_tool("download_invoice", {"order_id": "302-0000000-0000001"})
+
+        # THEN
+        self.assertFalse(result.is_error)
+        mock_amazon_orders.return_value.download_invoice.assert_called_once_with(invoices[0])
+        self.assertEqual("text/html", result.content[-1].resource.mime_type)
+        self.assertEqual(b"<html>summary</html>", base64.b64decode(result.content[-1].resource.blob))
+
+    @patch("amazonorders_mcp.server.AmazonOrders")
+    async def test_download_invoice_past_the_last_document(self, mock_amazon_orders):
+        # GIVEN
+        self.given_saved_session()
+        mock_amazon_orders.return_value.get_invoices.return_value = self.given_invoices()
+
+        # WHEN
+        result = await self.call_tool("download_invoice", {"order_id": "302-0000000-0000001", "index": 2})
+
+        # THEN
+        self.assert_tool_error(result, "Order 302-0000000-0000001 has no invoice document at `index` 2.")
+        mock_amazon_orders.return_value.download_invoice.assert_not_called()
+
+    async def test_download_invoice_publishes_its_document_schema(self):
+        # GIVEN
+        server = create_server(self.saved_session)
+
+        # WHEN
+        async with Client(server) as client:
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+
+        # THEN
+        self.assertLessEqual({"order_number", "format", "name", "link", "is_credit_note"},
+                             set(tools["download_invoice"].output_schema["properties"]))
+
+    @patch("amazonorders_mcp.server.AmazonOrders")
+    async def test_download_invoice_reports_amazon_errors(self, mock_amazon_orders):
+        # GIVEN
+        self.given_saved_session()
+        mock_amazon_orders.return_value.get_invoices.return_value = self.given_invoices()
+        mock_amazon_orders.return_value.download_invoice.side_effect = AmazonOrdersError(
+            "Invoice \"Invoice 1\" of Order 302-0000000-0000001 returned Content-Type \"text/html\", not a PDF.")
+
+        # WHEN
+        result = await self.call_tool("download_invoice", {"order_id": "302-0000000-0000001", "index": 1})
+
+        # THEN
+        self.assert_tool_error(result, "not a PDF")
+
+    def given_invoices(self):
+        summary = {"order_number": "302-0000000-0000001", "format": "html", "name": "Printable Order Summary",
+                   "link": "https://www.amazon.de/summary", "is_credit_note": False}
+        invoice = {"order_number": "302-0000000-0000001", "format": "pdf", "name": "Invoice 1",
+                   "link": "https://www.amazon.de/invoice.pdf", "is_credit_note": False}
+        invoices = self.given_entities(summary, invoice)
+        for mock_invoice, invoice_dict in zip(invoices, (summary, invoice)):
+            for field, value in invoice_dict.items():
+                setattr(mock_invoice, field, value)
+        return invoices
 
     @patch("amazonorders_mcp.server.AmazonOrders")
     async def test_get_orders_lists_household_members(self, mock_amazon_orders):
