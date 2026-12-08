@@ -484,7 +484,7 @@ class TestServer(UnitTestCase):
         mock_amazon_orders.return_value.get_invoices.assert_called_once_with("302-0000000-0000001")
         mock_amazon_orders.return_value.download_invoice.assert_called_once_with(invoices[1])
         self.assertEqual({"order_number": "302-0000000-0000001", "format": "pdf", "name": "Invoice 1",
-                          "is_credit_note": False, "index": 1, "mime_type": "application/pdf", "size": 19},
+                          "link": "https://www.amazon.de/invoice.pdf", "is_credit_note": False},
                          result.structured_content)
         self.assertEqual(result.structured_content, json.loads(result.content[0].text))
         resource = result.content[-1].resource
@@ -506,12 +506,11 @@ class TestServer(UnitTestCase):
         # THEN
         self.assertFalse(result.is_error)
         mock_amazon_orders.return_value.download_invoice.assert_called_once_with(invoices[0])
-        self.assertEqual("text/html", result.structured_content["mime_type"])
         self.assertEqual("text/html", result.content[-1].resource.mime_type)
         self.assertEqual(b"<html>summary</html>", base64.b64decode(result.content[-1].resource.blob))
 
     @patch("amazonorders_mcp.server.AmazonOrders")
-    async def test_download_invoice_past_the_last_document_lists_them(self, mock_amazon_orders):
+    async def test_download_invoice_past_the_last_document(self, mock_amazon_orders):
         # GIVEN
         self.given_saved_session()
         mock_amazon_orders.return_value.get_invoices.return_value = self.given_invoices()
@@ -520,21 +519,7 @@ class TestServer(UnitTestCase):
         result = await self.call_tool("download_invoice", {"order_id": "302-0000000-0000001", "index": 2})
 
         # THEN
-        self.assert_tool_error(result, "Order 302-0000000-0000001 has 2 invoice documents, so there's none at "
-                                       "`index` 2: 0: Printable Order Summary; 1: Invoice 1.")
-        mock_amazon_orders.return_value.download_invoice.assert_not_called()
-
-    @patch("amazonorders_mcp.server.AmazonOrders")
-    async def test_download_invoice_of_an_order_without_any(self, mock_amazon_orders):
-        # GIVEN
-        self.given_saved_session()
-        mock_amazon_orders.return_value.get_invoices.return_value = []
-
-        # WHEN
-        result = await self.call_tool("download_invoice", {"order_id": "302-0000000-0000001"})
-
-        # THEN
-        self.assert_tool_error(result, "Order 302-0000000-0000001 has no invoice documents.")
+        self.assert_tool_error(result, "Order 302-0000000-0000001 has no invoice document at `index` 2.")
         mock_amazon_orders.return_value.download_invoice.assert_not_called()
 
     async def test_download_invoice_publishes_its_document_schema(self):
@@ -546,25 +531,8 @@ class TestServer(UnitTestCase):
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
 
         # THEN
-        properties = tools["download_invoice"].output_schema["properties"]
-        self.assertNotIn("link", properties)
-        self.assertLessEqual({"order_number", "format", "name", "is_credit_note", "index", "mime_type", "size"},
-                             set(properties))
-
-    @patch("amazonorders_mcp.server.MAX_INVOICE_BYTES", 8)
-    @patch("amazonorders_mcp.server.AmazonOrders")
-    async def test_download_invoice_too_large_for_a_result(self, mock_amazon_orders):
-        # GIVEN
-        self.given_saved_session()
-        mock_amazon_orders.return_value.get_invoices.return_value = self.given_invoices()
-        mock_amazon_orders.return_value.download_invoice.return_value = b"%PDF-1.7 an invoice"
-
-        # WHEN
-        result = await self.call_tool("download_invoice", {"order_id": "302-0000000-0000001", "index": 1})
-
-        # THEN
-        self.assert_tool_error(result, "\"Invoice 1\" of Order 302-0000000-0000001 is 19 bytes",
-                               "more than the 8")
+        self.assertLessEqual({"order_number", "format", "name", "link", "is_credit_note"},
+                             set(tools["download_invoice"].output_schema["properties"]))
 
     @patch("amazonorders_mcp.server.AmazonOrders")
     async def test_download_invoice_reports_amazon_errors(self, mock_amazon_orders):

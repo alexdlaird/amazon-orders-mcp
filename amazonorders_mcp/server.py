@@ -8,8 +8,8 @@ import logging
 import os
 from datetime import date, timedelta
 from functools import partial
-from urllib.parse import quote
 from typing import Annotated, Any, Callable, Dict, List, Optional, Protocol, Tuple, TypeVar, Union, cast
+from urllib.parse import quote
 
 import anyio
 import uvicorn
@@ -142,10 +142,6 @@ CHARGE_WINDOW_DAYS = 3
 #: tool's result.
 INVOICE_LINKS_NOTE = ("These links change on every call and may only open in a browser signed in to the user's "
                       "Amazon account, so give them to the user now rather than keeping them.")
-
-#: The most bytes of an invoice document ``download_invoice`` returns, since a client receives it whole, in one
-#: message.
-MAX_INVOICE_BYTES = 10 * 1024 * 1024
 
 #: The MIME type of each invoice document format.
 INVOICE_MIME_TYPES = {"html": "text/html", "pdf": "application/pdf"}
@@ -552,28 +548,16 @@ def create_server(saved_session: Optional[SavedSession] = None,
         def download(amazon_session: AmazonSession) -> Tuple[Invoice, bytes]:
             amazon_orders = AmazonOrders(amazon_session)
             invoices = amazon_orders.get_invoices(order_id)
-            if not invoices:
-                raise ToolError(f"Order {order_id} has no invoice documents.")
             if index >= len(invoices):
-                noun = "document" if len(invoices) == 1 else "documents"
-                documents = "; ".join(f"{position}: {invoice.name}" for position, invoice in enumerate(invoices))
-                raise ToolError(f"Order {order_id} has {len(invoices)} invoice {noun}, so there's none at `index` "
-                                f"{index}: {documents}.")
+                raise ToolError(f"Order {order_id} has no invoice document at `index` {index}.")
 
             invoice = invoices[index]
             return invoice, amazon_orders.download_invoice(invoice)
 
         invoice, content = await run(download, site, account)
 
-        if len(content) > MAX_INVOICE_BYTES:
-            raise ToolError(f"\"{invoice.name}\" of Order {order_id} is {len(content)} bytes, more than the "
-                            f"{MAX_INVOICE_BYTES} a result can carry. Give the user its link from `get_invoices` "
-                            "instead.")
-
-        mime_type = INVOICE_MIME_TYPES.get(str(invoice.format), "application/octet-stream")
+        mime_type = INVOICE_MIME_TYPES.get(invoice.format or "", "application/octet-stream")
         document = invoice.to_dict(exclude_none=True)
-        document.pop("link", None)
-        document.update({"index": index, "mime_type": mime_type, "size": len(content)})
         resource = BlobResourceContents(uri=f"amazon-orders://orders/{quote(order_id, safe='')}/invoices/{index}",
                                         mime_type=mime_type, blob=base64.b64encode(content).decode("ascii"))
 
