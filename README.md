@@ -71,12 +71,19 @@ them in with OAuth. See [Remote Clients](https://amazon-orders-mcp.readthedocs.i
 
 ### Docker
 
+Prebuilt images are published to GitHub Container Registry on each release:
+
 ```sh
-docker build -t amazon-orders-mcp .
-docker run -i --rm -v amazon-orders:/home/app/.config/amazonorders amazon-orders-mcp
+docker run -i --rm -v amazon-orders:/home/app/.config/amazonorders ghcr.io/alexdlaird/amazon-orders-mcp:latest
 ```
 
-A container has no display, so sign in with the `login` target first. See the `Dockerfile` for how.
+A container has no display, so sign in with the `login` image first:
+
+```sh
+docker run -it --rm -v amazon-orders:/home/app/.config/amazonorders ghcr.io/alexdlaird/amazon-orders-mcp:login
+```
+
+To build locally instead, see the `Dockerfile`.
 
 ## Basic Usage
 
