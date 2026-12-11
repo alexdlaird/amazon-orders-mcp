@@ -6,6 +6,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.3...HEAD)
 
+### Added
+
+- A GitHub Actions workflow to build and publish multi-arch Docker images (`latest` and `login`) to GitHub Container Registry on each release.
+
 ## [3.0.3](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.2...3.0.3) - 2026-12-08
 
 ### Added
