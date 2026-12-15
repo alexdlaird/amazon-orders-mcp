@@ -99,13 +99,21 @@ For clients that connect to a server instead of running one, see :doc:`remote`.
 Docker
 ------
 
+Prebuilt images are published to `Docker Hub <https://hub.docker.com/r/alexdlaird/amazon-orders-mcp>`_ on each
+release. A container has no display, so first sign in with the ``login`` image:
+
 .. code-block:: sh
 
-    docker build -t amazon-orders-mcp .
-    docker run -i --rm -v amazon-orders:/home/app/.config/amazonorders amazon-orders-mcp
+    docker run -it --rm -v amazon-orders:/home/app/.config/amazonorders alexdlaird/amazon-orders-mcp:login
 
-A container has no display, so sign in with the ``login`` target first. See the
-`Dockerfile <https://github.com/alexdlaird/amazon-orders-mcp/blob/main/Dockerfile>`_ for how.
+Then run the server on the same volume:
+
+.. code-block:: sh
+
+    docker run -i --rm -v amazon-orders:/home/app/.config/amazonorders alexdlaird/amazon-orders-mcp
+
+To build locally instead, see the
+`Dockerfile <https://github.com/alexdlaird/amazon-orders-mcp/blob/main/Dockerfile>`_.
 
 Basic Usage
 ===========

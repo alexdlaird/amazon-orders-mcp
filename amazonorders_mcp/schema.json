@@ -821,11 +821,18 @@
                 },
                 "order_number": {
                   "type": "string",
-                  "description": "The Transaction Order number, or `None` when the row carries no Order number."
+                  "description": "The Transaction Order number, the first of `order_numbers`, or `None` when the row carries no Order number."
+                },
+                "order_numbers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The Transaction Order numbers, in page order. More than one when Amazon combines several Orders in one Transaction."
                 },
                 "order_details_link": {
                   "type": "string",
-                  "description": "The Transaction Order details link."
+                  "description": "The Transaction Order details link, for the first of `order_numbers`."
                 },
                 "seller": {
                   "type": "string",
