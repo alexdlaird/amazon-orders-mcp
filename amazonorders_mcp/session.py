@@ -11,12 +11,16 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union
 from urllib.parse import urlparse
 
 from amazonauth.contrib.browser.playwright import PlaywrightBrowserLogin
+from amazonauth.exception import AmazonAuthRedirectError
 from amazonauth.region_data import REGION_SITES
-from amazonauth.session import IODefault
+from amazonauth.session import AmazonSessionResponse, IODefault
 from amazonorders.conf import AmazonOrdersConfig
 from amazonorders.exception import AmazonOrdersAuthError, AmazonOrdersBrowserNotInstalledError, AmazonOrdersError
 from amazonorders.session import AmazonSession
 from amazonorders.util import to_type
+from requests import Response
+
+NO_JAVASCRIPT_PATH = "/nojavascript"
 
 logger = logging.getLogger(__name__)
 
@@ -500,7 +504,7 @@ class _SiteSession:
 
     def _session(self) -> AmazonSession:
         if self._amazon_session is None:
-            amazon_session = AmazonSession(io=StderrIO(), config=self.config)
+            amazon_session = _McpAmazonSession(io=StderrIO(), config=self.config)
             self._loaded_cookie_jar_mtime = amazon_session.cookie_jar_mtime
             self._amazon_session = self._reuse_only(amazon_session)
 
@@ -511,6 +515,40 @@ class _SiteSession:
         amazon_session.auth_forms = []
 
         return amazon_session
+
+
+class _McpAmazonSession(AmazonSession):
+    """
+    ``AmazonSession`` that also detects auth redirects hidden behind Amazon's ``/nojavascript`` JS-challenge page.
+
+    Amazon's ``/ap/signin`` can 307-redirect non-browser clients to ``/nojavascript`` (HTTP 200 without a sign-in
+    form), which upstream ``check_response`` misses because it only inspects the final URL.
+    """
+
+    def check_response(self,
+                       amazon_session_response: AmazonSessionResponse,
+                       meta: Optional[Dict[str, Any]] = None) -> None:
+        super().check_response(amazon_session_response, meta=meta)
+
+        response = amazon_session_response.response
+        redirect_url = self._auth_redirect_url(response)
+        if redirect_url is not None:
+            logger.debug(f"Amazon redirected through login/JS challenge to {redirect_url}, "
+                         "so the persisted session needs to sign in again.")
+            self._sign_in_required = True
+            raise AmazonAuthRedirectError("Amazon redirected to login. Amazon wants the sign-in confirmed "
+                                          "before showing this page, so call AmazonSession.login() to sign in "
+                                          "again.",
+                                          meta={**(meta or {}), "redirect_url": redirect_url})
+
+    def _auth_redirect_url(self, response: Response) -> Optional[str]:
+        sign_in_url = self.config.constants.SIGN_IN_URL
+        for hop in response.history or ():
+            if hop.url.startswith(sign_in_url):
+                return hop.url
+        if urlparse(response.url).path.rstrip("/") == NO_JAVASCRIPT_PATH:
+            return response.url
+        return None
 
 
 def _cookie_jar_mtime(config: AmazonOrdersConfig) -> Optional[float]:
