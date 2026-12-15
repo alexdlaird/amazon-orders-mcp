@@ -6,6 +6,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.4...HEAD)
 
+### Added
+
+- `POST /session` and `GET /session/status` endpoints (gated by the server secret) to upload and verify Amazon session cookies for remote/Docker deployments.
+
 ## [3.0.4](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.3...3.0.4) - 2026-12-15
 
 ### Fixed
