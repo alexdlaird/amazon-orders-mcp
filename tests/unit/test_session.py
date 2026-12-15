@@ -6,6 +6,8 @@ import threading
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
+import responses
+from amazonauth.exception import AmazonAuthRedirectError
 from amazonorders.conf import AmazonOrdersConfig
 from amazonorders.exception import AmazonOrdersAuthError, AmazonOrdersError
 from amazonorders.session import AmazonSession
@@ -323,3 +325,87 @@ class TestSession(UnitTestCase):
 
         # THEN
         self.assertEqual([True], default_thread_result)
+
+    def _given_signin_to_nojavascript_redirect(self, source_url):
+        sign_in_url = f"{self.test_config.constants.SIGN_IN_URL}?openid.return_to=orders"
+        nojs_url = f"{self.test_config.constants.BASE_URL}/nojavascript?ref=challenge"
+        self.responses.add(
+            responses.GET,
+            source_url,
+            status=302,
+            headers={"Location": sign_in_url},
+        )
+        self.responses.add(
+            responses.GET,
+            sign_in_url,
+            status=307,
+            headers={"Location": nojs_url},
+        )
+        self.responses.add(
+            responses.GET,
+            nojs_url,
+            status=200,
+            body="<html><body>JavaScript is required</body></html>",
+        )
+
+    def test_check_session_returns_false_on_signin_to_nojavascript_redirect(self):
+        # GIVEN
+        self.given_saved_session()
+        self._given_signin_to_nojavascript_redirect(self.test_config.constants.SESSION_CHECK_URL)
+
+        # WHEN
+        signed_in = self.saved_session.run(lambda session: session.check_session(verify=True))
+
+        # THEN
+        self.assertFalse(signed_in)
+
+    def test_check_session_returns_false_on_direct_nojavascript_redirect(self):
+        # GIVEN
+        self.given_saved_session()
+        nojs_url = f"{self.test_config.constants.BASE_URL}/nojavascript"
+        self.responses.add(
+            responses.GET,
+            self.test_config.constants.SESSION_CHECK_URL,
+            status=307,
+            headers={"Location": nojs_url},
+        )
+        self.responses.add(
+            responses.GET,
+            nojs_url,
+            status=200,
+            body="<html><body>JavaScript is required</body></html>",
+        )
+
+        # WHEN
+        signed_in = self.saved_session.run(lambda session: session.check_session(verify=True))
+
+        # THEN
+        self.assertFalse(signed_in)
+
+    def test_check_response_raises_auth_redirect_error_on_order_details_nojavascript(self):
+        # GIVEN
+        self.given_saved_session()
+        order_url = f"{self.test_config.constants.ORDER_DETAILS_URL}?orderID=111-2222222-3333333"
+        self._given_signin_to_nojavascript_redirect(order_url)
+
+        # WHEN / THEN
+        with self.assertRaises(AmazonAuthRedirectError) as ctx:
+            self.saved_session.run(lambda session: session.check_response(session.get(order_url)))
+
+        self.assertIn("/ap/signin", (ctx.exception.meta or {}).get("redirect_url", ""))
+
+    def test_check_session_returns_true_on_valid_orders_page(self):
+        # GIVEN
+        self.given_saved_session()
+        self.responses.add(
+            responses.GET,
+            self.test_config.constants.SESSION_CHECK_URL,
+            status=200,
+            body="<html><body>Your Orders</body></html>",
+        )
+
+        # WHEN
+        signed_in = self.saved_session.run(lambda session: session.check_session(verify=True))
+
+        # THEN
+        self.assertTrue(signed_in)
