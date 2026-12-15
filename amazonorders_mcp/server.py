@@ -961,31 +961,39 @@ def _verify_or_rollback(
         raise
 
 
+def _is_owner_secret_authorized(request: Request, oauth_provider: OwnerOAuthProvider) -> bool:
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    return scheme.lower() == "bearer" and hmac.compare_digest(
+        token.strip().encode("utf-8"), oauth_provider._secret
+    )
+
+
+def _parse_session_upload_payload(payload: Any) -> Tuple[Dict[str, Any], Optional[str], bool]:
+    if not isinstance(payload, dict):
+        raise AmazonOrdersError("JSON object expected")
+    raw_cookies = payload.get("cookies")
+    if not isinstance(raw_cookies, dict) or not raw_cookies:
+        raise AmazonOrdersError("cookies object is required")
+    raw_account = str(payload.get("account") or "").strip()
+    account_arg = None if raw_account in ("", "default") else raw_account
+    verify = payload.get("verify", True) is not False
+    return raw_cookies, account_arg, verify
+
+
 def _make_session_upload_handler(
         saved_session: SavedSession,
         oauth_provider: OwnerOAuthProvider
 ) -> Callable[[Request], Any]:
     async def upload_session(request: Request) -> Response:
-        scheme, _, token = request.headers.get("authorization", "").partition(" ")
-        if scheme.lower() != "bearer" or not hmac.compare_digest(
-                token.strip().encode("utf-8"), oauth_provider._secret
-        ):
+        if not _is_owner_secret_authorized(request, oauth_provider):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
 
         try:
-            payload = await request.json()
+            raw_cookies, account_arg, verify = _parse_session_upload_payload(await request.json())
+        except AmazonOrdersError as err:
+            return JSONResponse({"error": str(err)}, status_code=400)
         except Exception:
             return JSONResponse({"error": "invalid JSON payload"}, status_code=400)
-        if not isinstance(payload, dict):
-            return JSONResponse({"error": "JSON object expected"}, status_code=400)
-
-        raw_cookies = payload.get("cookies")
-        if not isinstance(raw_cookies, dict) or not raw_cookies:
-            return JSONResponse({"error": "cookies object is required"}, status_code=400)
-
-        raw_account = str(payload.get("account") or "").strip()
-        account_arg = None if raw_account in ("", "default") else raw_account
-        verify = payload.get("verify", True) is not False
 
         def persist_and_verify() -> Dict[str, Any]:
             resolved_account = saved_session.account(account_arg)
@@ -1023,10 +1031,7 @@ def _make_session_status_handler(
         oauth_provider: OwnerOAuthProvider
 ) -> Callable[[Request], Any]:
     async def session_status(request: Request) -> Response:
-        scheme, _, token = request.headers.get("authorization", "").partition(" ")
-        if scheme.lower() != "bearer" or not hmac.compare_digest(
-                token.strip().encode("utf-8"), oauth_provider._secret
-        ):
+        if not _is_owner_secret_authorized(request, oauth_provider):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         names = await anyio.to_thread.run_sync(saved_session.accounts)
         return JSONResponse({"accounts": [{"account": name} for name in names]})

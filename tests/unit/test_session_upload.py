@@ -2,6 +2,7 @@
 
 import json
 import os
+import secrets
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Dict
 
@@ -16,15 +17,15 @@ from tests.unittestcase import UnitTestCase
 
 BASE_URL = "http://127.0.0.1:8000"
 PUBLIC_URL = "https://amazon-mcp.example"
-SECRET = "test-server-secret"
-AUTH_HEADERS = {"Authorization": f"Bearer {SECRET}"}
 
 
 class TestSessionUpload(UnitTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.state_path = os.path.join(self.config_dir, OAUTH_STATE_FILENAME)
-        self.provider = OwnerOAuthProvider(PUBLIC_URL, SECRET, self.state_path)
+        self.server_token = secrets.token_urlsafe(16)
+        self.auth_headers = {"Authorization": f"Bearer {self.server_token}"}
+        self.provider = OwnerOAuthProvider(PUBLIC_URL, self.server_token, self.state_path)
 
     @asynccontextmanager
     async def given_http_client(self) -> AsyncIterator[httpx2.AsyncClient]:
@@ -66,19 +67,19 @@ class TestSessionUpload(UnitTestCase):
 
     async def test_upload_session_rejects_invalid_json_payload(self) -> None:
         async with self.given_http_client() as client:
-            res = await client.post("/session", content=b"not-json", headers=AUTH_HEADERS)
+            res = await client.post("/session", content=b"not-json", headers=self.auth_headers)
 
         self.assertEqual(400, res.status_code)
 
     async def test_upload_session_rejects_empty_cookies_object(self) -> None:
         async with self.given_http_client() as client:
-            res = await client.post("/session", json={"cookies": {}}, headers=AUTH_HEADERS)
+            res = await client.post("/session", json={"cookies": {}}, headers=self.auth_headers)
 
         self.assertEqual(400, res.status_code)
 
     async def test_upload_session_rejects_whitespace_only_cookie_names(self) -> None:
         async with self.given_http_client() as client:
-            res = await client.post("/session", json={"cookies": {"   ": "val"}}, headers=AUTH_HEADERS)
+            res = await client.post("/session", json={"cookies": {"   ": "val"}}, headers=self.auth_headers)
 
         self.assertEqual(400, res.status_code)
 
@@ -103,7 +104,7 @@ class TestSessionUpload(UnitTestCase):
         async with self.given_http_client() as client:
             res = await client.post(
                 "/session",
-                headers=AUTH_HEADERS,
+                headers=self.auth_headers,
                 json={"cookies": {"session-id": "fresh-session-123", "x-main": "fresh-x-main"}},
             )
 
@@ -129,7 +130,7 @@ class TestSessionUpload(UnitTestCase):
         async with self.given_http_client() as client:
             res = await client.post(
                 "/session",
-                headers=AUTH_HEADERS,
+                headers=self.auth_headers,
                 json={"cookies": {"session-id": "expired-session", "x-main": "expired-x-main"}},
             )
 
@@ -148,7 +149,7 @@ class TestSessionUpload(UnitTestCase):
         async with self.given_http_client() as client:
             res = await client.post(
                 "/session",
-                headers=AUTH_HEADERS,
+                headers=self.auth_headers,
                 json={"cookies": {"session-id": "expired-session", "x-main": "expired-x-main"}},
             )
 
@@ -165,7 +166,7 @@ class TestSessionUpload(UnitTestCase):
         async with self.given_http_client() as client:
             res = await client.post(
                 "/session",
-                headers=AUTH_HEADERS,
+                headers=self.auth_headers,
                 json={"cookies": {"session-id": "logged-out-session"}},
             )
 
@@ -191,13 +192,13 @@ class TestSessionUpload(UnitTestCase):
         async with self.given_http_client() as client:
             res = await client.post(
                 "/session",
-                headers=AUTH_HEADERS,
+                headers=self.auth_headers,
                 json={
                     "account": "spouse",
                     "cookies": {"session-id": "spouse-session", "x-main": "spouse-x-main"},
                 },
             )
-            status_res = await client.get("/session/status", headers=AUTH_HEADERS)
+            status_res = await client.get("/session/status", headers=self.auth_headers)
 
         # THEN
         self.assertEqual(200, res.status_code)
@@ -216,7 +217,7 @@ class TestSessionUpload(UnitTestCase):
         async with self.given_http_client() as client:
             res = await client.post(
                 "/session",
-                headers=AUTH_HEADERS,
+                headers=self.auth_headers,
                 json={
                     "cookies": {"session-id": "unverified-new", "x-main": "unverified-x-main"},
                     "verify": False,
