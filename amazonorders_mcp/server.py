@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 import anyio
 import uvicorn
-from amazonauth.util import has_display
+from amazonauth.util import has_display, make_private_dirs, write_private_file
 from amazonorders.conf import AmazonOrdersConfig
 from amazonorders.entity.invoice import Invoice
 from amazonorders.entity.order import Order
@@ -42,7 +42,7 @@ from mcp.types import (
 from pydantic import BaseModel, Field
 from starlette.datastructures import Headers
 from starlette.requests import Request
-from starlette.responses import FileResponse, PlainTextResponse, Response
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
@@ -283,6 +283,12 @@ def create_server(saved_session: Optional[SavedSession] = None,
                                 auth=oauth_provider.auth_settings() if oauth_provider else None)
     if oauth_provider:
         server.custom_route(CONSENT_PATH, methods=["GET", "POST"], include_in_schema=False)(oauth_provider.consent)
+        server.custom_route("/session", methods=["POST"], include_in_schema=False)(
+            _make_session_upload_handler(session, oauth_provider)
+        )
+        server.custom_route("/session/status", methods=["GET"], include_in_schema=False)(
+            _make_session_status_handler(session, oauth_provider)
+        )
 
     async def run(call: Callable[[AmazonSession], T],
                   site: Optional[str],
@@ -900,6 +906,132 @@ async def _favicon(request: Request) -> Response:
 
 async def _health(request: Request) -> Response:
     return PlainTextResponse("ok")
+
+
+def _read_cookie_jar(path: str) -> Optional[str]:
+    if not os.path.exists(path):
+        return None
+    with open(path, "r", encoding="utf-8") as cookie_file:
+        return cookie_file.read()
+
+
+def _restore_cookie_jar(path: str, previous_content: Optional[str]) -> None:
+    if previous_content is None:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+    else:
+        write_private_file(path, previous_content)
+
+
+def _build_cookie_list(raw_cookies: Dict[str, Any], domain: str) -> List[Dict[str, Any]]:
+    cookie_list = [
+        {
+            "domain": domain,
+            "expires": None,
+            "name": str(name),
+            "path": "/",
+            "secure": True,
+            "value": str(value),
+        }
+        for name, value in raw_cookies.items()
+        if str(name).strip()
+    ]
+    if not cookie_list:
+        raise AmazonOrdersError("cookies object is required")
+    return cookie_list
+
+
+def _verify_or_rollback(
+        site_session: Any,
+        cookie_jar_path: str,
+        previous_cookies: Optional[str]
+) -> bool:
+    try:
+        verified = bool(
+            site_session.run_with_session(partial(AmazonSession.check_session, verify=True))
+        )
+        if not verified:
+            raise AmazonOrdersAuthError("Amazon refused the uploaded session.")
+        return verified
+    except Exception:
+        _restore_cookie_jar(cookie_jar_path, previous_cookies)
+        site_session.reset()
+        raise
+
+
+def _make_session_upload_handler(
+        saved_session: SavedSession,
+        oauth_provider: OwnerOAuthProvider
+) -> Callable[[Request], Any]:
+    async def upload_session(request: Request) -> Response:
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(
+                token.strip().encode("utf-8"), oauth_provider._secret
+        ):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+
+        try:
+            payload = await request.json()
+        except Exception:
+            return JSONResponse({"error": "invalid JSON payload"}, status_code=400)
+        if not isinstance(payload, dict):
+            return JSONResponse({"error": "JSON object expected"}, status_code=400)
+
+        raw_cookies = payload.get("cookies")
+        if not isinstance(raw_cookies, dict) or not raw_cookies:
+            return JSONResponse({"error": "cookies object is required"}, status_code=400)
+
+        raw_account = str(payload.get("account") or "").strip()
+        account_arg = None if raw_account in ("", "default") else raw_account
+        verify = payload.get("verify", True) is not False
+
+        def persist_and_verify() -> Dict[str, Any]:
+            resolved_account = saved_session.account(account_arg)
+            site = saved_session.site(None)
+            site_session = saved_session._site_session(site, resolved_account)
+            cookie_list = _build_cookie_list(raw_cookies, f".{site}")
+
+            with site_session.lock:
+                cookie_jar_path = site_session.config.cookie_jar_path
+                previous_cookies = _read_cookie_jar(cookie_jar_path)
+                make_private_dirs(os.path.dirname(cookie_jar_path))
+                write_private_file(cookie_jar_path, json.dumps(cookie_list, indent=2))
+                site_session.reset()
+                verified = _verify_or_rollback(site_session, cookie_jar_path, previous_cookies) if verify else False
+            return {
+                "account": resolved_account,
+                "cookie_count": len(cookie_list),
+                "verified": verified,
+            }
+
+        try:
+            result = await anyio.to_thread.run_sync(persist_and_verify)
+        except AmazonOrdersAuthError as err:
+            return JSONResponse({"error": str(err)}, status_code=422)
+        except AmazonOrdersError as err:
+            return JSONResponse({"error": str(err)}, status_code=400)
+
+        return JSONResponse(result)
+
+    return upload_session
+
+
+def _make_session_status_handler(
+        saved_session: SavedSession,
+        oauth_provider: OwnerOAuthProvider
+) -> Callable[[Request], Any]:
+    async def session_status(request: Request) -> Response:
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(
+                token.strip().encode("utf-8"), oauth_provider._secret
+        ):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        names = await anyio.to_thread.run_sync(saved_session.accounts)
+        return JSONResponse({"accounts": [{"account": name} for name in names]})
+
+    return session_status
 
 
 def _session_status(session: SavedSession,
