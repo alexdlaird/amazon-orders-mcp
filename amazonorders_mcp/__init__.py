@@ -1,3 +1,3 @@
 # SPDX-License-Identifier: MIT
-__version__ = "3.0.5"
+__version__ = "3.0.6"
 __muppets__ = "no strings attached"
