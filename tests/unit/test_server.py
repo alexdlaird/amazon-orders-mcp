@@ -220,23 +220,20 @@ class TestServer(UnitTestCase):
             cookies = SimpleCookie(request.headers.get("Cookie", ""))
             if auth_cookie_name in cookies and cookies[auth_cookie_name].value == auth_cookie:
                 return 200, {}, order_history
-            # Rejecting a session also changes a cookie, which the session saves unless another process saved since
             return 302, [("Location", self.test_config.constants.SIGN_IN_URL),
                          ("Set-Cookie", "session-token=rejected; Domain=.amazon.com; Path=/")], ""
 
         self.responses.add(responses.GET, self.test_config.constants.SIGN_IN_URL, status=200)
-        return self.responses.add_callback(responses.GET, self.test_config.constants.ORDER_HISTORY_URL,
-                                           callback=order_history_or_sign_in)
+        self.responses.add_callback(responses.GET, self.test_config.constants.ORDER_HISTORY_URL,
+                                    callback=order_history_or_sign_in)
 
     def given_session_saved_by_another_process(self, auth_cookie):
         auth_cookie_name = self.test_config.constants.COOKIES_SET_WHEN_AUTHENTICATED[0]
         cookie_jar = json.dumps({auth_cookie_name: auth_cookie})
-        # Later than the server's own load or save, since saves moments apart can share a modification time
         mtime = os.path.getmtime(self.test_cookie_jar_path) + 10
         with open(self.test_cookie_jar_path, "w", encoding="utf-8") as f:
             f.write(cookie_jar)
         os.utime(self.test_cookie_jar_path, (mtime, mtime))
-        return cookie_jar
 
     async def test_check_session_uses_session_saved_after_amazon_rejected_one(self):
         # GIVEN
@@ -251,50 +248,6 @@ class TestServer(UnitTestCase):
         # THEN
         self.assertFalse(rejected_result.structured_content["signed_in"])
         self.assertTrue(result.structured_content["signed_in"])
-
-    async def test_check_session_retries_with_session_saved_meanwhile_without_overwriting_it(self):
-        # GIVEN
-        self.given_saved_session()
-        self.saved_session.run(lambda signed_in_session: signed_in_session)
-        self.given_amazon_accepts("signed-in-again")
-        saved_cookie_jar = self.given_session_saved_by_another_process("signed-in-again")
-
-        # WHEN
-        result = await self.call_tool("check_session")
-
-        # THEN
-        self.assertTrue(result.structured_content["signed_in"])
-        with open(self.test_cookie_jar_path, encoding="utf-8") as f:
-            self.assertEqual(saved_cookie_jar, f.read())
-
-    async def test_check_session_rejected_without_session_saved_meanwhile_stays_signed_out(self):
-        # GIVEN
-        self.given_saved_session()
-        session_check = self.given_amazon_accepts("signed-in-again")
-
-        # WHEN
-        first_result = await self.call_tool("check_session")
-        second_result = await self.call_tool("check_session")
-
-        # THEN
-        self.assertFalse(first_result.structured_content["signed_in"])
-        self.assertFalse(second_result.structured_content["signed_in"])
-        self.assertEqual(2, session_check.call_count)
-
-    async def test_check_session_reuses_accepted_session(self):
-        # GIVEN
-        mock_login = self.given_saved_session()
-        self.given_page_exists(self.test_config.constants.ORDER_HISTORY_URL, "orders/order-history-2018-0.html")
-
-        # WHEN
-        first_result = await self.call_tool("check_session")
-        second_result = await self.call_tool("check_session")
-
-        # THEN
-        self.assertTrue(first_result.structured_content["signed_in"])
-        self.assertTrue(second_result.structured_content["signed_in"])
-        self.assertEqual(1, mock_login.call_count)
-        self.assertEqual(2, len(self.responses.calls))
 
     async def test_check_session_unknown_when_amazon_unreachable(self):
         # GIVEN

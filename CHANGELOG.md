@@ -8,7 +8,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
-- `check_session` uses a session saved (e.g. by `amazon-orders login`) after Amazon rejected the one the server had loaded, instead of reporting the site as signed out until the server restarts.
+- `check_session` no longer keeps reporting a site as signed out after the user signs in again outside the server, e.g. with `amazon-orders login`.
 
 ## [3.0.4](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.3...3.0.4) - 2026-12-15
 

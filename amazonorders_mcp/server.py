@@ -942,9 +942,8 @@ def _site_session_status(session: SavedSession,
 
 def _check_session(amazon_session: AmazonSession) -> bool:
     """
-    Check with Amazon whether it still accepts a session, raising if it doesn't, like any other call it rejects,
-    rather than returning ``False`` as ``AmazonSession.check_session`` does. So a rejected session is loaded again
-    from disk, and a session saved meanwhile (e.g. by the CLI's ``login``) is checked in its place.
+    Check with Amazon whether it still accepts a session, raising if it doesn't, so :meth:`SavedSession.run` loads
+    the saved one again.
     """
     if not amazon_session.check_session(verify=True):
         raise AmazonOrdersAuthError("Amazon no longer accepts the saved session.")
