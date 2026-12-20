@@ -928,7 +928,7 @@ def _site_session_status(session: SavedSession,
     try:
         if signed_in is None:
             try:
-                signed_in = session.run(partial(AmazonSession.check_session, verify=True), site, account)
+                signed_in = session.run(_check_session, site, account)
             except AmazonOrdersAuthError:
                 signed_in = False
         base_url = session.base_url(site, account)
@@ -938,6 +938,17 @@ def _site_session_status(session: SavedSession,
 
     return SiteSessionStatus(signed_in=signed_in, site=base_url, default=default,
                              sign_in=None if signed_in else f"{_sign_in_advice(session, site, account)}.")
+
+
+def _check_session(amazon_session: AmazonSession) -> bool:
+    """
+    Check with Amazon whether it still accepts a session, raising if it doesn't, so :meth:`SavedSession.run` loads
+    the saved one again.
+    """
+    if not amazon_session.check_session(verify=True):
+        raise AmazonOrdersAuthError("Amazon no longer accepts the saved session.")
+
+    return True
 
 
 def _site_base_url(session: SavedSession,

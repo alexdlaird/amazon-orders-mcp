@@ -4,7 +4,13 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.4...HEAD)
+## [Unreleased](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.5...HEAD)
+
+## [3.0.5](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.4...3.0.5) - 2026-12-20
+
+### Fixed
+
+- `check_session` no longer keeps reporting a site as signed out after the user signs in again outside the server, e.g. with `amazon-orders login`.
 
 ## [3.0.4](https://github.com/alexdlaird/amazon-orders-mcp/compare/3.0.3...3.0.4) - 2026-12-15
 

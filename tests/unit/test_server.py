@@ -5,6 +5,7 @@ import inspect
 import json
 import os
 from datetime import date, timedelta
+from http.cookies import SimpleCookie
 from unittest.mock import ANY, MagicMock, patch
 
 import responses
@@ -209,6 +210,44 @@ class TestServer(UnitTestCase):
                       "sign_in": SIGN_IN_ADVICE, "error": None}
         self.assertEqual({**signed_out, "sites": [signed_out], "account": "default", "accounts": ["default"]},
                          result.structured_content)
+
+    def given_amazon_accepts(self, auth_cookie):
+        auth_cookie_name = self.test_config.constants.COOKIES_SET_WHEN_AUTHENTICATED[0]
+        with open(os.path.join(self.RESOURCES_DIR, "orders", "order-history-2018-0.html"), encoding="utf-8") as f:
+            order_history = f.read()
+
+        def order_history_or_sign_in(request):
+            cookies = SimpleCookie(request.headers.get("Cookie", ""))
+            if auth_cookie_name in cookies and cookies[auth_cookie_name].value == auth_cookie:
+                return 200, {}, order_history
+            return 302, [("Location", self.test_config.constants.SIGN_IN_URL),
+                         ("Set-Cookie", "session-token=rejected; Domain=.amazon.com; Path=/")], ""
+
+        self.responses.add(responses.GET, self.test_config.constants.SIGN_IN_URL, status=200)
+        self.responses.add_callback(responses.GET, self.test_config.constants.ORDER_HISTORY_URL,
+                                    callback=order_history_or_sign_in)
+
+    def given_session_saved_by_another_process(self, auth_cookie):
+        auth_cookie_name = self.test_config.constants.COOKIES_SET_WHEN_AUTHENTICATED[0]
+        cookie_jar = json.dumps({auth_cookie_name: auth_cookie})
+        mtime = os.path.getmtime(self.test_cookie_jar_path) + 10
+        with open(self.test_cookie_jar_path, "w", encoding="utf-8") as f:
+            f.write(cookie_jar)
+        os.utime(self.test_cookie_jar_path, (mtime, mtime))
+
+    async def test_check_session_uses_session_saved_after_amazon_rejected_one(self):
+        # GIVEN
+        self.given_saved_session()
+        self.given_amazon_accepts("signed-in-again")
+        rejected_result = await self.call_tool("check_session")
+        self.given_session_saved_by_another_process("signed-in-again")
+
+        # WHEN
+        result = await self.call_tool("check_session")
+
+        # THEN
+        self.assertFalse(rejected_result.structured_content["signed_in"])
+        self.assertTrue(result.structured_content["signed_in"])
 
     async def test_check_session_unknown_when_amazon_unreachable(self):
         # GIVEN
